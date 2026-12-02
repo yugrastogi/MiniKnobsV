@@ -21,7 +21,18 @@ for s in 16 32 128 256 512; do
   sips -z "$((s*2))" "$((s*2))" mac/icon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 node mac/build-icon.js "$ICONSET" "$APP/Contents/Resources/AppIcon.icns"
+# Seal every macOS binary before sealing the app. An unsealed Swift executable
+# carries a linker signature which Gatekeeper treats as a damaged bundle.
+find "$APP/Contents/Resources/app/node_modules" -type f -name '*.node' -print0 | while IFS= read -r -d '' binary; do
+  if file "$binary" | grep -q 'Mach-O'; then
+    codesign --force --sign - --timestamp=none "$binary"
+  fi
+done
+codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/node"
+codesign --force --sign - --timestamp=none "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 # Preserve bundle permissions and resource metadata in the downloadable archive.
 ditto -c -k --sequesterRsrc --keepParent "$APP" dist/MiniKnobsV-Mac.zip
 ditto "$APP" dist/MiniKnobsV.app
+codesign --verify --deep --strict --verbose=2 dist/MiniKnobsV.app
 echo "Built dist/MiniKnobsV-Mac.zip. Drag MiniKnobsV.app to Applications. Node.js is bundled."

@@ -37,7 +37,7 @@ Pitch bend and the mod wheel are standard MIDI and work in almost every plugin. 
 
 **iPhone:** open `http://miniknobsv.local:3000` in Safari once, tap Share, then Add to Home Screen. From then on the icon opens it full screen with no address bar. The `.local` name keeps working when the IP address changes.
 
-**Mac:** unzip `MiniKnobsV-Mac.zip`, drag `MiniKnobsV.app` to Applications and double-click it. The first time, right-click it and choose Open (it is not signed by Apple). Node.js is bundled in the portable app. No `npm start` needed. See "Mac app" below to build it yourself instead.
+**Mac:** download the artifact for your processor, extract both ZIP files, and drag `MiniKnobsV.app` to Applications. Open it once from Finder. This build has a valid local code signature but is not Apple notarized; if macOS blocks it, go to **System Settings → Privacy & Security → Open Anyway** after the first attempt. Node.js is bundled. No `npm start` needed.
 
 ## Using two plugins at once
 
@@ -77,7 +77,7 @@ If you have Android Studio you can instead open the `android-app` folder and pre
 
 **Build locally:** with Node.js installed, run `./make-mac-app.sh`. It creates `dist/MiniKnobsV.app` and `dist/MiniKnobsV-Mac.zip`, without modifying your installed app. Quit the old app before replacing it in Applications.
 
-Open MiniKnobsV to start the bridge. The app is unsigned, so macOS may require you to approve opening it. In your DAW, enable the MiniKnobsV MIDI input. The native connection window shows live MIDI/phone status, a QR code, Copy address, and Open controller. **Minimize** (or closing the window) keeps the bridge running; reopen it from the Dock. **Quit** stops the server launched by this app. If another bridge was already running, Quit leaves that existing bridge alone.
+Quit the previous app, remove its old copy from Applications, then install the new one so Finder refreshes its icon. Open MiniKnobsV to start the bridge. In your DAW, enable the MiniKnobsV MIDI input. The native connection window shows live MIDI/phone status, a QR code, Copy address, and Open controller. **Minimize** (or closing the window) keeps the bridge running; reopen it from the Dock. **Quit** stops the server launched by this app. If another bridge was already running, Quit leaves that existing bridge alone.
 
 Your pages and knobs are saved in `~/Library/Application Support/MiniKnobsV/layouts.v2.json`. Keep each knob's CC number and channel the same and the links you made in your DAW or plugin keep working. If you used an earlier version, your old layout was copied to a `layouts.v*-backup.json` file in the same folder.
 
