@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
         bindToWifi();
 
         web = new WebView(this);
-        web.setBackgroundColor(0xFF272B27);
+        web.setBackgroundColor(0xFF242424);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setLongClickable(false);
         web.setHapticFeedbackEnabled(false);
@@ -114,13 +114,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        String saved = prefs.getString(KEY_URL, "");
-        if (saved.isEmpty()) {
-            discover();
-        } else {
-            onConnectScreen = false;
-            web.loadUrl(saved);
-        }
+        discover();
     }
 
     private void showConnect(String state) {
@@ -149,13 +143,19 @@ public class MainActivity extends Activity {
     private void discover() {
         if (searching) return;
         searching = true;
+        bindToWifi();
         showConnect("searching");
         new Thread(() -> {
             final String found = findServer();
             searching = false;
             if (destroyed) return;
             if (found == null) {
-                ui.post(() -> { if (onConnectScreen) showConnect("notfound"); });
+                ui.post(() -> {
+                    if (onConnectScreen && !destroyed) {
+                        showConnect("notfound");
+                        ui.postDelayed(() -> { if (resumed && onConnectScreen && !searching) discover(); }, 5000);
+                    }
+                });
                 return;
             }
             prefs.edit().putString(KEY_URL, found).apply();
@@ -175,12 +175,8 @@ public class MainActivity extends Activity {
         String advertised = findAdvertisedServer();
         if (advertised != null && probe(advertised)) return advertised;
 
-        int port = DEFAULT_PORT;
-        if (!saved.isEmpty()) {
-            int p = Uri.parse(saved).getPort();
-            if (p > 0) port = p;
-        }
-        final int fport = port;
+        int savedPort = saved.isEmpty() ? DEFAULT_PORT : Uri.parse(saved).getPort();
+        final int fport = savedPort > 0 ? savedPort : DEFAULT_PORT;
         List<String> hosts = candidateHosts();
         if (hosts.isEmpty()) return null;
 
@@ -190,7 +186,12 @@ public class MainActivity extends Activity {
             for (final String h : hosts) {
                 cs.submit(() -> {
                     String u = "http://" + h + ":" + fport + "/";
-                    return probe(u) ? u : null;
+                    if (probe(u)) return u;
+                    if (fport != DEFAULT_PORT) {
+                        u = "http://" + h + ":" + DEFAULT_PORT + "/";
+                        if (probe(u)) return u;
+                    }
+                    return null;
                 });
             }
             for (int i = 0; i < hosts.size(); i++) {
@@ -218,7 +219,7 @@ public class MainActivity extends Activity {
             public void onStopDiscoveryFailed(String type, int code) { }
             public void onServiceLost(NsdServiceInfo service) { }
             public void onServiceFound(NsdServiceInfo service) {
-                if (!service.getServiceName().equals("MiniKnobsV")) return;
+                if (!service.getServiceName().startsWith("MiniKnobsV")) return;
                 nsd.resolveService(service, new NsdManager.ResolveListener() {
                     public void onResolveFailed(NsdServiceInfo info, int code) { }
                     public void onServiceResolved(NsdServiceInfo info) {
