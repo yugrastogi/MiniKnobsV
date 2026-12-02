@@ -124,28 +124,13 @@ function consoleOutput(reason) {
   };
 }
 
-const midi = openMidi();
+const midi = process.argv.includes('--test-mode') ? consoleOutput('Preview mode requested') : openMidi();
 
 // ------------------------------------------------------------- saved layouts
 
 
 // Anything a client sends as a layout is checked before it touches the disk.
-const isStr = (s, max) => typeof s === 'string' && s.length <= max;
-const isNum01 = (n) => typeof n === 'number' && n >= 0 && n <= 1;
-function validLayouts(d) {
-  if (!d || typeof d !== 'object' || d.v !== 3) return false;
-  if (!isStr(d.active, 64) || !Array.isArray(d.pages)) return false;
-  if (d.pages.length < 1 || d.pages.length > 16) return false;
-  return d.pages.every((p) =>
-    p && typeof p === 'object' && isStr(p.id, 64) && isStr(p.name, 40) &&
-    (p.ch === undefined || (Number.isInteger(p.ch) && p.ch >= 1 && p.ch <= 16)) &&
-    (p.mod === undefined || isNum01(p.mod)) &&
-    Array.isArray(p.controls) && p.controls.length <= 64 &&
-    p.controls.every((c) =>
-      c && typeof c === 'object' && isStr(c.id, 64) && c.type === 'knob' && isStr(c.label, 14) &&
-      Number.isInteger(c.cc) && c.cc >= 0 && c.cc <= 127 && isNum01(c.n) &&
-      (c.ch === undefined || (Number.isInteger(c.ch) && c.ch >= 1 && c.ch <= 16))));
-}
+const { validLayouts } = require('./public/controller');
 
 function readLayouts() {
   try { return JSON.parse(fs.readFileSync(LAYOUT_FILE, 'utf8')); } catch (_) { return null; }

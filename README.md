@@ -4,6 +4,22 @@ Turn your phone into a hardware-style synth panel for your plugins: 14 knobs and
 
 The phone page sends moves to a small program on your computer, which turns them into MIDI messages and sends them to a MIDI port your plugins and DAW can listen to. MIDI coming back from the DAW moves the phone's controls too.
 
+## Controller interface
+
+The phone still has **14 parameter controls plus pitch and mod wheels**. Performance view is on by default to leave more room for playing. Pages and connection status stay visible; **Page menu** contains the setup tools.
+
+- Hold a knob still for 350 ms, then drag for fine adjustment. Shift-drag works on a computer. Double-tap a control to send its saved default.
+- Tap a control name to choose continuous, bipolar (centre detent), stepped (2–16 positions), or on/off behavior. MIDI remains 7-bit CC (0–127). Stepped selectors distribute values evenly; optional position labels are display names, not automatic plugin mappings.
+- Page menu → **Panel sections** names four groups of three main controls. The two auxiliary controls stay on the side.
+- Page menu → **Snapshots** saves up to eight sets of values per page. **Load** changes only the phone; **Send to instrument** explicitly sends matching values and modulation. Changed mappings are skipped, and pitch bend is never recalled. These are controller snapshots, not complete plugin presets.
+- Soft takeover waits until a knob crosses the latest known instrument value. Arrows indicate which direction to move. It requires MIDI feedback to know an external value; without one, controls send normally. Switches, double-tap resets, and explicit snapshot sends bypass pickup intentionally.
+- Page menu offers travel sensitivity, a compact Performance view, and per-page pickup settings. A control can follow the page channel or use its own override.
+- Keyboard: arrow keys adjust; Shift uses small steps; Home/End reach limits; Backspace resets a knob. Pitch springs back after releasing an arrow key.
+
+The browser adapts to portrait and landscape. The Android wrapper remains landscape. Layouts from earlier versions remain supported.
+
+To preview without MIDI hardware: `node server.js --test-mode`. Use `npm start` for normal MIDI output.
+
 ## Default mapping
 
 | Control | MIDI |
@@ -21,7 +37,7 @@ Pitch bend and the mod wheel are standard MIDI and work in almost every plugin. 
 
 **iPhone:** open `http://miniknobsv.local:3000` in Safari once, tap Share, then Add to Home Screen. From then on the icon opens it full screen with no address bar. The `.local` name keeps working when the IP address changes.
 
-**Mac:** unzip `MiniKnobsV-Mac.zip`, drag `MiniKnobsV.app` to Applications and double-click it. The first time, right-click it and choose Open (it is not signed by Apple). It needs Node.js installed once. No `npm start` needed. See "Mac app" below to build it yourself instead.
+**Mac:** unzip `MiniKnobsV-Mac.zip`, drag `MiniKnobsV.app` to Applications and double-click it. The first time, right-click it and choose Open (it is not signed by Apple). Node.js is bundled in the portable app. No `npm start` needed. See "Mac app" below to build it yourself instead.
 
 ## Using two plugins at once
 
@@ -51,18 +67,17 @@ Every page has its own MIDI channel (shown on the tab, e.g. CH 2). Pitch, mod an
 3. Open the finished run, download the **miniknobsv-apk** file at the bottom, and unzip it to get `app-debug.apk`.
 4. Copy it to your phone and open it. Android asks once to allow installing from this source: allow it.
 
-**First start:** run `npm start` on your computer, then open the app, type the address the program prints (for example `192.168.1.20:3000`) and press Connect. After that the app goes straight to the knobs. If your computer's address changes (new Wi-Fi), press back twice quickly to get the address screen again.
+**First start:** start MiniKnobsV on your computer, then open the Android app. It searches the Wi-Fi automatically. If needed, enter the printed address (for example `192.168.1.20:3000`) and press Connect. After that the app goes straight to the knobs. If your computer's address changes (new Wi-Fi), press back twice quickly to get the address screen again.
 
 If you have Android Studio you can instead open the `android-app` folder and press Run.
 
 ## Mac app (double-click to start)
 
-1. Install Node.js (LTS) from nodejs.org, once.
-2. In Terminal, in this folder, run: `./make-mac-app.sh`
-   This puts **MiniKnobsV** in your Applications folder. Run it again whenever you change the files.
-3. Open **MiniKnobsV**. A window shows the address to open on your phone. The first time, macOS asks if it may accept network connections: click Allow.
-4. In FL Studio: Options, MIDI settings, Input. Select **MiniKnobsV** and enable it. If it isn't listed, open MiniKnobsV first, then click "Refresh device list".
-5. Click **Quit** in the MiniKnobsV window to stop it. To start it at every login: System Settings, General, Login Items, add MiniKnobsV.
+**Download:** open GitHub Actions → **Test and build Mac apps**, choose the successful run for your commit, and download **MiniKnobsV-Mac-arm64** (Apple Silicon) or **MiniKnobsV-Mac-x64** (Intel). Extract the artifact, then extract `MiniKnobsV-Mac.zip` inside it. Drag `MiniKnobsV.app` to Applications. The archive bundles Node.js; no separate runtime installation is needed.
+
+**Build locally:** with Node.js installed, run `./make-mac-app.sh`. It creates `dist/MiniKnobsV.app` and `dist/MiniKnobsV-Mac.zip`, without modifying your installed app. Quit the old app before replacing it in Applications.
+
+Open MiniKnobsV to start the bridge. The app is unsigned, so macOS may require you to approve opening it. In your DAW, enable the MiniKnobsV MIDI input. Quit in the app window stops the server and removes its MIDI port.
 
 Your pages and knobs are saved in `~/Library/Application Support/MiniKnobsV/layouts.v2.json`. Keep each knob's CC number and channel the same and the links you made in your DAW or plugin keep working. If you used an earlier version, your old layout was copied to a `layouts.v*-backup.json` file in the same folder.
 
@@ -103,3 +118,7 @@ Anyone on the same network who knows the address can open the page and send MIDI
 - `layouts.v2.json`: your saved layouts (created on first use)
 - `test.js`: a quick self-check, run with `npm test`
 # MiniKnobsV
+
+## Development checks
+
+`npm run test:unit` checks control behavior, pickup crossing, snapshots, and layout validation without MIDI or networking. `npm test` also runs the HTTP/WebSocket smoke test in preview mode. GitHub Actions runs these checks before packaging the Mac apps.

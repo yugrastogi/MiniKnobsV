@@ -4,7 +4,7 @@
   "use strict";
 
   const STORE = "miniknobsv.synth12.v3";
-  const DRAG_RANGE = 150;
+  const M = window.Controller;
   const SWEEP = 135;
   const MAX_PAGES = 16;
   const LOCAL_HOLDOFF = 300; // ms: ignore DAW echo right after you touched a control
@@ -23,12 +23,6 @@
   if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
-
-  document.addEventListener("pointerdown", () => {
-    if (screen.orientation && screen.orientation.lock) {
-      screen.orientation.lock("landscape").catch(() => {});
-    }
-  }, { once: true });
 
   // ------------------------------------------------------------ default layout
   // Nothing is pre-mapped or named: 14 free knobs for MIDI learn. The 12 main knobs send CC 20-31,
@@ -83,8 +77,7 @@
     return changed;
   }
 
-  const valid = (s) => !!(s && s.v === 3 && Array.isArray(s.pages) && s.pages.length &&
-    s.pages.every((p) => Array.isArray(p.controls)));
+  const valid = M.validLayouts;
 
   function readLocal() {
     try { return JSON.parse(localStorage.getItem(STORE)); } catch (_) { return null; }
@@ -102,6 +95,50 @@
   let saveTimer = null;
   let fbTimer = null;
   const painters = new Map();
+  const held = new Set();
+  const targets = new Map();
+  const staged = new Set();
+  const pickups = new Set();
+  let liveMidi = false;
+  let compact = true;
+  try { compact = localStorage.getItem("miniknobsv.performance") !== "false"; } catch (_) {}
+  document.body.classList.toggle("performance", compact);
+  const route = (c, p = currentPage()) => `${c.ch || p.ch || 1}:${c.cc}`;
+  function setPerformance(on) {
+    compact = on;
+    document.body.classList.toggle("performance", compact);
+    try { localStorage.setItem("miniknobsv.performance", String(compact)); } catch (_) {}
+    pitch.repaint(); mod.repaint();
+  }
+  function clearRoute(c) { targets.delete(route(c)); sent.delete(c.id); staged.delete(c.id); pickups.delete(c.id); }
+  function applyControl(c, raw, previous, force = false) {
+    const n = M.quantize(c, raw), target = targets.get(route(c));
+    c.n = n;
+    if (!force && currentPage().pickup !== false && c.kind !== "toggle" && !M.crosses(previous, n, target)) {
+      pickups.add(c.id); return false;
+    }
+    pickups.delete(c.id); staged.delete(c.id);
+    const v = midiVal(n);
+    if (force || sent.get(c.id) !== v) { sent.set(c.id, v); sendCtrl(c, v); }
+    return true;
+  }
+  function loadSnapshot(snapshot) {
+    const page = currentPage(), matches = M.matching(page, snapshot);
+    for (const { control: c, n } of matches) { c.n = n; staged.add(c.id); sent.delete(c.id); }
+    if ((page.ch || 1) === snapshot.ch) { page.mod = snapshot.mod; staged.add(`mod:${snapshot.ch}`); }
+    save(); renderDeck();
+    return matches.length;
+  }
+  function sendSnapshot(snapshot) {
+    if (!liveMidi || !ws || ws.readyState !== 1) return false;
+    const page = currentPage();
+    loadSnapshot(snapshot);
+    for (const { control: c } of M.matching(page, snapshot)) applyControl(c, c.n, c.n, true);
+    if ((page.ch || 1) === snapshot.ch) {
+      sendRawCC(page.ch || 1, 1, midiVal(page.mod)); staged.delete(`mod:${snapshot.ch}`);
+    }
+    save(); renderDeck(); return true;
+  }
 
   function save() {
     writeLocal();
@@ -142,7 +179,10 @@
 
   function setStatus(text) {
     const statusEl = $("#status");
-    if (statusEl) statusEl.textContent = text;
+    if (statusEl) {
+      statusEl.textContent = text;
+      statusEl.dataset.state = text.startsWith("Connected") ? "live" : text.startsWith("Reconnecting") ? "offline" : "waiting";
+    }
   }
 
   function sendRawCC(ch, cc, v) {
@@ -151,6 +191,7 @@
     txBuf[1] = cc & 0x7F;
     txBuf[2] = v & 0x7F;
     ws.send(txBuf);
+    targets.set(`${ch}:${cc}`, v / 127);
   }
 
   function sendCtrl(ctrl, v) {
@@ -179,12 +220,13 @@
       const ch = (status & 0x0F) + 1;
 
       if (type === 0xB0) {
+        targets.set(`${ch}:${d1}`, d2 / 127);
         const cur = currentPage();
         for (const page of state.pages) {
           const pch = page.ch || 1;
           for (const c of page.controls) {
             if ((c.ch || pch) !== ch || c.cc !== d1) continue;
-            if (isLocal("k" + c.id)) continue;
+            if (held.has(c.id) || staged.has(c.id) || isLocal("k" + c.id)) continue;
             const n = d2 / 127;
             if (c.n === n) continue;
             c.n = n;
@@ -195,7 +237,7 @@
         }
         if (d1 === 1) {
           for (const page of state.pages) {
-            if ((page.ch || 1) !== ch) continue;
+            if ((page.ch || 1) !== ch || staged.has(`mod:${ch}`)) continue;
             if (page === cur) {
               if (isLocal("mod")) continue;
               mod.setVisual(d2 / 127);
@@ -225,7 +267,8 @@
     }
     ws.onopen = () => setStatus("Linked");
     ws.onclose = () => {
-      setStatus("Retrying…");
+      liveMidi = false; targets.clear(); sent.clear();
+      setStatus("Reconnecting…");
       retry = setTimeout(connect, 1000);
     };
     ws.onmessage = (ev) => {
@@ -236,8 +279,9 @@
       let msg;
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
       if (!msg || msg.t !== "hello") return;
-      if (!msg.live) setStatus("TEST MODE");
-      else setStatus(msg.fb ? `I/O: ${msg.midi}` : `OUT: ${msg.midi}`);
+      liveMidi = !!msg.live;
+      if (!msg.live) setStatus("Preview · No MIDI");
+      else setStatus(msg.fb ? "Connected · Two-way MIDI" : "Connected · MIDI out");
 
       if (valid(msg.layouts) && !dirty) {
         const migrated = normalizePages(msg.layouts);
@@ -286,57 +330,84 @@
     <rect x="48.8" y="25.4" width="2.4" height="16.8" rx="1.1" fill="#FBFAF4"/></svg>`;
 
   function buildKnob(ctrl) {
-    const wrap = el("div", "ctrl" + (ctrl.free ? " free" : ""));
-    const lbl = el("div", "ctrl-lbl", ctrl.label);
-    // tap the name (any mode) to rename the knob or change its CC
-    lbl.addEventListener("click", (e) => { e.stopPropagation(); window.PK.openCtrlSheet(ctrl.id); });
-    const dial = el("div", "knob-wrap");
-    dial.innerHTML = `<div class="knob-base">${KNOB_BASE}</div><div class="knob-cap"></div><div class="knob-head">${KNOB_HEAD}</div>`;
-    const head = $(".knob-head", dial);
-    const valEl = el("div", "ctrl-val");
-
+    const wrap = el("div", "ctrl");
+    const number = currentPage().controls.indexOf(ctrl) + 1;
+    const label = ctrl.label || `Knob ${String(number).padStart(2, "0")}`;
+    const lbl = el("button", "ctrl-lbl", label);
+    lbl.type = "button"; lbl.title = `Edit ${label} · CC ${ctrl.cc}`;
+    lbl.addEventListener("click", () => window.PK.openCtrlSheet(ctrl.id));
+    const dial = el("div", "knob-wrap" + (ctrl.kind === "toggle" ? " toggle-control" : ""));
+    dial.innerHTML = `<div class="knob-base">${KNOB_BASE}</div><div class="knob-ring"></div><div class="knob-cap"></div><div class="knob-head">${KNOB_HEAD}</div><span class="switch-face"></span>`;
+    dial.tabIndex = 0; dial.setAttribute("role", ctrl.kind === "toggle" ? "switch" : "slider");
+    dial.setAttribute("aria-label", label);
+    if (ctrl.kind !== "toggle") { dial.setAttribute("aria-valuemin", "0"); dial.setAttribute("aria-valuemax", "127"); }
+    const head = $(".knob-head", dial), valEl = el("div", "ctrl-val");
     const paint = (smooth) => {
       const deg = -SWEEP + ctrl.n * SWEEP * 2;
       head.style.transition = smooth ? "transform 90ms linear" : "none";
       head.style.transform = `rotate(${deg.toFixed(1)}deg)`;
-      valEl.textContent = editing ? `CC ${ctrl.cc}` : String(midiVal(ctrl.n));
+      dial.style.setProperty("--value-angle", `${ctrl.n * 270}deg`);
+      dial.classList.toggle("is-on", ctrl.n >= 0.5);
+      wrap.classList.toggle("waiting-pickup", pickups.has(ctrl.id));
+      wrap.classList.toggle("staged", staged.has(ctrl.id));
+      const target = targets.get(route(ctrl));
+      valEl.textContent = editing ? `CC ${ctrl.cc}` : pickups.has(ctrl.id) && target !== undefined
+        ? `${ctrl.n < target ? "↑" : "↓"} ${midiVal(target)}` : M.display(ctrl);
+      if (ctrl.kind === "toggle") dial.setAttribute("aria-checked", String(ctrl.n >= 0.5));
+      else { dial.setAttribute("aria-valuenow", String(midiVal(ctrl.n))); dial.setAttribute("aria-valuetext", M.display(ctrl)); }
     };
-    painters.set(ctrl.id, paint);
-    paint(false);
-
-    wrap.addEventListener("click", () => { if (editing) window.PK.openCtrlSheet(ctrl.id); });
-
-    let drag = null;
+    const reset = () => { applyControl(ctrl, ctrl.defaultN ?? 0.5, ctrl.n, true); paint(false); save(); };
+    dial.addEventListener("keydown", (e) => {
+      if (editing && ["Enter", " "].includes(e.key)) { e.preventDefault(); window.PK.openCtrlSheet(ctrl.id); return; }
+      if (editing) return;
+      if (e.key === "Backspace") { e.preventDefault(); reset(); return; }
+      if (ctrl.kind === "toggle" && ["Enter", " "].includes(e.key)) {
+        e.preventDefault(); applyControl(ctrl, ctrl.n >= 0.5 ? 0 : 1, ctrl.n, true); paint(false); save(); return;
+      }
+      const delta = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+      if (!delta && e.key !== "Home" && e.key !== "End") return;
+      e.preventDefault();
+      const step = ctrl.kind === "stepped" ? 1 / ((ctrl.steps || 4) - 1) : ctrl.kind === "toggle" ? 1 : (e.shiftKey ? 1 : 4) / 127;
+      let next = e.key === "Home" ? 0 : e.key === "End" ? 1 : ctrl.n + delta * step;
+      if (delta && ctrl.kind === "bipolar" && ctrl.n === 0.5 && M.quantize(ctrl, next) === 0.5) next = 0.5 + delta * 0.026;
+      applyControl(ctrl, next, ctrl.n);
+      paint(false); save();
+    });
+    painters.set(ctrl.id, paint); paint(false);
+    let drag = null, lastTap = 0, fineTimer = null;
     dial.addEventListener("pointerdown", (e) => {
-      if (editing || e.button > 0) return;
+      if (e.button > 0 || drag) return;
+      if (editing) { window.PK.openCtrlSheet(ctrl.id); return; }
       dial.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, y: e.clientY, n: ctrl.n };
-      wrap.classList.add("active");
-      touch("k" + ctrl.id);
+      drag = { id: e.pointerId, y: e.clientY, raw: ctrl.n, travel: 0, fine: false };
+      held.add(ctrl.id); wrap.classList.add("active");
+      fineTimer = setTimeout(() => { if (drag && drag.travel < 5) { drag.fine = true; wrap.classList.add("fine"); } }, 350);
       e.preventDefault();
     });
     dial.addEventListener("pointermove", (e) => {
       if (!drag || e.pointerId !== drag.id) return;
-      ctrl.n = clamp(drag.n + (drag.y - e.clientY) / DRAG_RANGE, 0, 1);
-      const v = midiVal(ctrl.n);
-      if (sent.get(ctrl.id) !== v) {
-        sent.set(ctrl.id, v);
-        sendCtrl(ctrl, v);
-      }
-      paint(false);
+      const dy = drag.y - e.clientY;
+      drag.travel += Math.abs(dy);
+      if (drag.travel > 5) clearTimeout(fineTimer);
+      const previous = ctrl.n;
+      drag.raw = clamp(drag.raw + dy / ((currentPage().sensitivity || 150) * ((drag.fine || e.shiftKey) ? 5 : 1)), 0, 1);
+      drag.y = e.clientY;
+      if (ctrl.kind !== "toggle" && drag.travel > 3) applyControl(ctrl, drag.raw, previous);
+      touch("k" + ctrl.id); paint(false);
     });
     const end = (e) => {
       if (!drag || e.pointerId !== drag.id) return;
-      drag = null;
-      wrap.classList.remove("active");
-      touch("k" + ctrl.id);
-      save();
+      clearTimeout(fineTimer);
+      if (e.type === "pointerup" && drag.travel < 5) {
+        const now = performance.now();
+        if (lastTap && now - lastTap < 300) { reset(); lastTap = 0; }
+        else { lastTap = now; if (ctrl.kind === "toggle") applyControl(ctrl, ctrl.n >= 0.5 ? 0 : 1, ctrl.n, true); }
+      } else lastTap = 0;
+      drag = null; held.delete(ctrl.id);
+      wrap.classList.remove("active", "fine"); touch("k" + ctrl.id); paint(false); save();
     };
-    dial.addEventListener("pointerup", end);
-    dial.addEventListener("pointercancel", end);
-
-    wrap.append(lbl, dial, valEl);
-    return wrap;
+    dial.addEventListener("pointerup", end); dial.addEventListener("pointercancel", end); dial.addEventListener("lostpointercapture", end);
+    wrap.append(lbl, dial, valEl); return wrap;
   }
 
   // -------------------------------------------------------------- wheels
@@ -399,6 +470,9 @@
     const paint = () => {
       draw();
       valEl.textContent = format(norm);
+      slot.setAttribute("aria-valuemin", "0");
+      slot.setAttribute("aria-valuemax", spring ? "16383" : "127");
+      slot.setAttribute("aria-valuenow", String(Math.round(norm * (spring ? 16383 : 127))));
     };
     const setNorm = (n, doSend) => {
       norm = clamp(n, 0, 1);
@@ -417,6 +491,15 @@
       raf = requestAnimationFrame(step);
     };
 
+    slot.addEventListener("keydown", (e) => {
+      const delta = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+      if (!delta && !["Home", "End", " "].includes(e.key)) return;
+      e.preventDefault(); cancelAnimationFrame(raf); raf = 0;
+      setNorm(e.key === "Home" ? 0 : e.key === "End" ? 1 : e.key === " " ? initial : norm + delta / (e.shiftKey ? 127 : 32), true);
+    });
+    slot.addEventListener("keyup", (e) => {
+      if (spring && ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft", "Home", "End"].includes(e.key)) glide();
+    });
     slot.addEventListener("pointerdown", (e) => {
       if (e.button > 0) return;
       cancelAnimationFrame(raf); raf = 0;
@@ -445,6 +528,12 @@
     paint();
 
     return {
+      stop() {
+        cancelAnimationFrame(raf); raf = 0;
+        if (ptr !== null && slot.hasPointerCapture(ptr)) slot.releasePointerCapture(ptr);
+        ptr = null; slot.parentElement.classList.remove("active");
+        if (spring) setNorm(0.5, true);
+      },
       setVisual(n) {
         if (ptr !== null || raf) return;
         norm = clamp(n, 0, 1);
@@ -474,6 +563,7 @@
     key: "mod", initial: 0, spring: false, snap: 0,
     format: (n) => String(midiVal(n)),
     send: (n) => {
+      staged.delete(`mod:${pageCh()}`);
       currentPage().mod = n; // each page (plugin) remembers its own mod wheel
       scheduleFeedbackSave();
       const v = midiVal(n);
@@ -485,14 +575,25 @@
 
   // -------------------------------------------------------------- rendering
   function renderDeck() {
+    $("#page-title").textContent = currentPage().name;
+    $("#channel-label").textContent = `CHANNEL ${String(pageCh()).padStart(2, "0")}`;
     painters.clear();
+    held.clear();
     const grid = $("#knob-grid");
     const side = $("#side-knobs");
     grid.replaceChildren();
     if (side) side.replaceChildren();
 
     const knobs = currentPage().controls.filter((c) => c.type === "knob");
-    knobs.slice(0, 12).forEach((ctrl) => grid.append(buildKnob(ctrl)));
+    const names = currentPage().sections || ["Section 1", "Section 2", "Section 3", "Section 4"];
+    for (let i = 0; i < 4; i++) {
+      const group = el("section", "control-group");
+      group.setAttribute("aria-label", names[i] || `Section ${i + 1}`);
+      group.append(el("div", "group-label", names[i] || `Section ${i + 1}`));
+      const row = el("div", "group-controls");
+      knobs.slice(i * 3, i * 3 + 3).forEach(c => row.append(buildKnob(c)));
+      group.append(row); grid.append(group);
+    }
     if (side) {
       knobs.slice(12, 14).forEach((ctrl) => side.append(buildKnob(ctrl)));
     }
@@ -504,6 +605,7 @@
   }
 
   function selectPage(id) {
+    pitch.stop(); mod.stop();
     state.active = id;
     save();
     renderTabs();
@@ -529,14 +631,10 @@
       state.pages.push(p);
       selectPage(p.id);
     });
+    addBtn.disabled = state.pages.length >= MAX_PAGES;
     bar.append(addBtn);
 
-    if (editing) {
-      const pageSet = el("button", "tab", "Page Settings");
-      pageSet.type = "button";
-      pageSet.addEventListener("click", () => window.PK.openPageSheet());
-      bar.append(pageSet);
-    }
+
   }
 
   $("#edit").addEventListener("click", () => {
@@ -545,17 +643,24 @@
     document.body.classList.toggle("editing", editing);
     const b = $("#edit");
     b.classList.toggle("edit-on", editing);
+    b.querySelector("span").textContent = editing ? "Done" : "Edit";
     b.setAttribute("aria-pressed", String(editing));
-    $("#edit-lbl").textContent = editing ? "Done" : "Edit";
+    $("#edit-lbl").textContent = editing ? "Editing controls" : "Performance mode";
     renderTabs();
     renderDeck();
   });
+
+  $("#page-settings").addEventListener("click", () => window.PK.openPageSheet());
+  $("#help").addEventListener("click", () => window.PK.openGuide());
 
   window.PK = {
     $, el, midiVal,
     get state() { return state; },
     sent, save, sendCtrl, findControl, currentPage, renderTabs, renderDeck,
-    defaultControls,
+    defaultControls, clearRoute, setPerformance, loadSnapshot, sendSnapshot, selectPage,
+    captureSnapshot: (name) => M.capture(currentPage(), uid(), name),
+    get performanceMode() { return compact; },
+    get midiReady() { return liveMidi && ws && ws.readyState === 1; },
   };
 
   renderTabs();

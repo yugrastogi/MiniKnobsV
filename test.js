@@ -11,7 +11,7 @@ const WebSocket = require('ws');
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-test-'));
 const layoutFile = path.join(dir, 'layouts.v2.json');
-const child = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
+const child = spawn(process.execPath, [path.join(__dirname, 'server.js'), '--test-mode'], {
   env: { ...process.env, PORT: String(PORT), PK_DATA_DIR: dir },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -51,6 +51,8 @@ async function run() {
 
   assert.strictEqual(await get('/'), 200, 'index page loads');
   assert.strictEqual(await get('/app.js'), 200, 'app.js loads');
+  assert.strictEqual(await get('/style.css'), 200, 'controller stylesheet loads');
+  assert.strictEqual(await get('/controller.js'), 200, 'shared controller model loads');
   assert.strictEqual(await get('/%'), 400, 'malformed URL is rejected, not fatal');
   assert.strictEqual(await get('/%00'), 400, 'null byte is rejected');
   assert.strictEqual(await get('/../server.js'), 403, 'path traversal is blocked');

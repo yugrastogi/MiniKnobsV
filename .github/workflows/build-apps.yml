@@ -1,0 +1,42 @@
+name: Test and build Mac apps
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+  mac:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          architecture: ${{ matrix.arch }}
+          cache: npm
+      - name: Build portable Mac app
+        run: bash make-mac-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniKnobsV-Mac-${{ matrix.arch }}
+          path: dist/MiniKnobsV-Mac.zip
+          if-no-files-found: error

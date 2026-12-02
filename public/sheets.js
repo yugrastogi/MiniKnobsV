@@ -1,194 +1,191 @@
-// MiniKnobsV — Rename & CC Sheet
+// Touch-first setup sheets. Performance controls stay on the deck.
 (() => {
-  "use strict";
-
-  const PK = window.PK;
-  const { $, el, save, findControl, renderTabs, renderDeck } = PK;
-
-  const sheet = $("#sheet");
-  const scrim = $("#scrim");
-  let sweeping = false;
-
+  'use strict';
+  const PK = window.PK, M = window.Controller;
+  const { $, el, save, renderTabs, renderDeck } = PK;
+  const sheet = $('#sheet'), scrim = $('#scrim');
+  let previousFocus = null, stopSweep = null;
+  const background = [...document.body.children].filter(n => ![sheet, scrim].includes(n) && !['SCRIPT', 'SVG'].includes(n.tagName));
   function show(nodes) {
-    sheet.replaceChildren(...nodes);
-    sheet.hidden = false;
-    scrim.hidden = false;
+    if (sheet.hidden) previousFocus = document.activeElement;
+    if (stopSweep) stopSweep();
+    sheet.replaceChildren(...nodes); sheet.hidden = false; scrim.hidden = false;
+    background.forEach(n => { n.inert = true; });
+    const title = sheet.querySelector('h2');
+    title.tabIndex = -1; title.focus(); // Opening settings must not summon the phone keyboard.
+    sheet.scrollTop = 0;
   }
-
   function close() {
-    sheet.hidden = true;
-    scrim.hidden = true;
-    sheet.replaceChildren();
+    if (stopSweep) stopSweep();
+    sheet.hidden = true; scrim.hidden = true; sheet.replaceChildren();
+    background.forEach(n => { n.inert = false; });
+    const focus = previousFocus && previousFocus.isConnected ? previousFocus : $('#page-settings');
+    focus.focus();
   }
-
-  scrim.addEventListener("click", close);
-  document.addEventListener("keydown", (e) => { if (!sheet.hidden && e.key === "Escape") close(); });
-
-  function heading(text) {
-    const h = el("h2", null, text);
-    h.id = "sheet-title";
-    return h;
+  scrim.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (!sheet.hidden && e.key === 'Escape') close(); });
+  sheet.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const items = [...sheet.querySelectorAll('input, select, button')].filter(n => !n.disabled);
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement.tagName === 'H2')) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  function heading(text) { const h = el('h2', null, text); h.id = 'sheet-title'; return h; }
+  function button(text, action, cls = '') {
+    const b = el('button', `btn ${cls}`, text); b.type = 'button'; b.addEventListener('click', action); return b;
   }
-
-  function field(label, type, value) {
-    const wrap = el("label", "field");
-    const input = el("input");
-    input.type = type;
-    input.value = value;
-    if (type === "number") input.inputMode = "numeric";
-    wrap.append(el("span", null, label), input);
-    return { wrap, input };
+  const hint = text => el('p', 'hint', text);
+  const row = (...nodes) => { const r = el('div', 'row'); r.append(...nodes); return r; };
+  function field(label, type, value, change, max = 24) {
+    const wrap = el('label', 'field'), input = el('input');
+    input.type = type; input.value = value;
+    if (type === 'number') input.inputMode = 'numeric'; else input.maxLength = max;
+    input.addEventListener('change', () => { if (stopSweep) stopSweep(); change(input); });
+    wrap.append(el('span', null, label), input); return { wrap, input };
   }
-
-  function bindInt(input, lo, hi, get, set) {
-    input.min = lo;
-    input.max = hi;
-    input.addEventListener("input", () => {
-      const n = parseInt(input.value, 10);
-      if (Number.isInteger(n) && n >= lo && n <= hi) set(n);
+  function numeric(label, value, lo, hi, change) {
+    const f = field(label, 'number', value, input => {
+      const n = Number(input.value);
+      if (input.value.trim() && Number.isInteger(n) && n >= lo && n <= hi) { value = n; change(n); }
+      input.value = value;
     });
-    input.addEventListener("change", () => { input.value = get(); });
+    f.input.min = lo; f.input.max = hi; f.input.step = 1; return f.wrap;
   }
-
-  function button(text, cls) {
-    const b = el("button", "btn" + (cls ? " " + cls : ""), text);
-    b.type = "button";
-    return b;
+  function select(label, value, options, change) {
+    const wrap = el('label', 'field'), input = el('select');
+    for (const [v, text] of options) { const o = el('option', null, text); o.value = v; input.append(o); }
+    input.value = value; input.addEventListener('change', () => { if (stopSweep) stopSweep(); change(input.value); });
+    wrap.append(el('span', null, label), input); return wrap;
   }
+  function confirmButton(text, action) {
+    let armed = false;
+    return button(text, e => { if (!armed) { armed = true; e.currentTarget.textContent = 'Tap again to confirm'; } else action(); }, 'danger');
+  }
+  function finish(back) { return row(button('Back', back), button('Done', close, 'primary')); }
+  const refresh = () => { save(); renderTabs(); renderDeck(); };
 
+  function openGuide() {
+    const list = el('ol', 'guide-steps');
+    for (const text of [
+      'Start MiniKnobsV on your computer. Keep your phone on the same Wi-Fi and enable the MiniKnobsV MIDI input in your DAW (loopMIDI on Windows).',
+      'Set your track to this page’s channel. Use MIDI Learn in your plugin, then move a control. Tap its name to edit the mapping or send a learn sweep.',
+      'Hold a knob still briefly, then drag for fine adjustment. Double-tap it to restore its saved default. A switch toggles on a single tap.',
+      'Use Page menu to name sections, save snapshots, or change sensitivity. A snapshot loads onto the phone silently; Send to instrument deliberately sends its values.',
+      'Pickup arrows mean a known instrument value differs from the phone: move toward the indicated MIDI value before the knob sends. This needs feedback; without it, the phone cannot know the plugin’s current position.'
+    ]) list.append(el('li', null, text));
+    show([heading('Your instrument, at your fingertips'), list,
+      hint('Keyboard: arrows adjust, Shift makes small steps, Home/End reach the limits, Backspace restores a knob default. Preview means no MIDI output; reconnecting means the computer connection was lost.'),
+      button('Got it', close, 'primary')]);
+  }
   function openCtrlSheet(id) {
-    const found = findControl(id);
-    if (!found) return;
-    const { page, ctrl } = found;
-
-    const name = field("Name", "text", ctrl.label);
-    name.input.maxLength = 14;
-    name.input.placeholder = "Name this knob";
-    name.input.addEventListener("input", () => {
-      ctrl.label = name.input.value.slice(0, 14);
-      save();
-      renderDeck();
+    const found = PK.findControl(id); if (!found) return;
+    const { ctrl, page } = found;
+    const name = field('Control name', 'text', ctrl.label, input => { ctrl.label = input.value.slice(0, 14); refresh(); }, 14);
+    name.input.placeholder = 'e.g. Filter cutoff';
+    const mapping = row(
+      numeric('MIDI CC', ctrl.cc, 0, 127, n => { PK.clearRoute(ctrl); ctrl.cc = n; refresh(); }),
+      select('Channel', String(ctrl.ch || 0), [['0', `Follow page · CH ${page.ch || 1}`], ...Array.from({length:16}, (_, i) => [String(i + 1), `Channel ${i + 1}`])], value => {
+        PK.clearRoute(ctrl); if (+value) ctrl.ch = +value; else delete ctrl.ch; refresh();
+      })
+    );
+    const kind = select('Control behavior', ctrl.kind || 'continuous', [
+      ['continuous', 'Continuous knob'], ['bipolar', 'Bipolar · centre detent'], ['stepped', 'Stepped selector'], ['toggle', 'On / off switch']
+    ], value => { ctrl.kind = value; ctrl.n = M.quantize(ctrl, ctrl.n); PK.clearRoute(ctrl); refresh(); openCtrlSheet(id); });
+    const extra = [];
+    if (ctrl.kind === 'stepped') {
+      extra.push(numeric('Number of positions', ctrl.steps || 4, 2, 16, n => { ctrl.steps = n; ctrl.n = M.quantize(ctrl, ctrl.n); refresh(); }));
+      const labels = field('Position names · separated by commas', 'text', (ctrl.labels || []).join(', '), input => {
+        ctrl.labels = input.value.split(',').slice(0, 16).map(x => x.trim().slice(0, 14)); refresh();
+      }, 238);
+      labels.input.placeholder = 'Sine, Triangle, Saw, Square'; extra.push(labels.wrap);
+      extra.push(hint('Positions send evenly spaced MIDI values from 0 to 127. Match the number of positions to your plugin.'));
+    }
+    if (ctrl.kind === 'bipolar') extra.push(hint('The display runs from −100 to +100 with a centre detent. MIDI still sends 0–127; centre sends 64.'));
+    const defaults = button(`Set current value (${M.display(ctrl)}) as default`, e => {
+      ctrl.defaultN = ctrl.n; save(); e.currentTarget.textContent = 'Default saved · double-tap to restore';
     });
-
-    const cc = field("MIDI CC (0–127)", "number", ctrl.cc);
-    const ch = field("MIDI Channel (1–16)", "number", ctrl.ch || page.ch || 1);
-    const row = el("div", "row");
-    row.append(cc.wrap, ch.wrap);
-
-    bindInt(cc.input, 0, 127, () => ctrl.cc, (n) => {
-      ctrl.cc = n;
-      PK.sent.delete(id);
-      save();
-      renderDeck();
-    });
-    bindInt(ch.input, 1, 16, () => ctrl.ch || page.ch || 1, (n) => {
-      ctrl.ch = n;
-      PK.sent.delete(id);
-      save();
-      renderDeck();
-    });
-
-    const learn = el("div", "learn");
-    const sweepBtn = button("Send MIDI Learn Sweep", "primary");
-    sweepBtn.addEventListener("click", () => {
-      if (sweeping) return;
-      sweeping = true;
-      sweepBtn.disabled = true;
-      sweepBtn.textContent = "Sweeping…";
-      const home = PK.midiVal(ctrl.n);
-      const t0 = performance.now();
-      let last = -1;
+    const sweep = button('Send MIDI Learn Sweep', () => {
+      if (!PK.midiReady) { sweep.textContent = 'Connect a MIDI output first'; return; }
+      if (stopSweep) return;
+      const home = Math.round(ctrl.n * 127), t0 = performance.now();
+      let timer = null, last = -1;
+      sweep.disabled = true; sweep.textContent = 'Sweeping…';
+      stopSweep = () => {
+        clearTimeout(timer); PK.sendCtrl(ctrl, home); PK.sent.set(id, home);
+        sweep.disabled = false; sweep.textContent = 'Send MIDI Learn Sweep'; stopSweep = null;
+      };
       const step = () => {
         const p = (performance.now() - t0) / 900;
-        if (p >= 1) {
-          PK.sendCtrl(ctrl, home);
-          PK.sent.set(id, home);
-          sweeping = false;
-          sweepBtn.disabled = false;
-          sweepBtn.textContent = "Send MIDI Learn Sweep";
-          return;
-        }
+        if (p >= 1) { stopSweep(); return; }
         const v = Math.round((p < 0.5 ? p * 2 : (1 - p) * 2) * 127);
         if (v !== last) { last = v; PK.sendCtrl(ctrl, v); }
-        setTimeout(step, 16);
+        timer = setTimeout(step, 16);
       };
       step();
-    });
-    learn.style.margin = "10px 0";
-    learn.append(sweepBtn, el("p", "hint", "Click MIDI Learn in your plugin, then tap above to auto-map."));
-
-    const done = button("Done");
-    done.addEventListener("click", close);
-    const actions = el("div", "actions");
-    actions.append(el("span"), done);
-
-    show([heading(`Edit: ${ctrl.label || "Knob"}`), name.wrap, row, learn, actions]);
+    }, 'primary');
+    show([heading(ctrl.label || 'Edit control'), name.wrap, mapping, kind, ...extra, defaults,
+      hint('Changing setup is silent. Double-tapping a control sends its default immediately.'), sweep,
+      hint('Enable MIDI Learn in your plugin first. Closing this sheet stops the sweep.'), button('Done', close)]);
   }
-
+  function openSnapshots() {
+    const page = PK.currentPage();
+    const list = el('div', 'snapshot-list'), message = hint('Load changes the phone only. Send applies the stored values to matching mappings on this page.');
+    message.setAttribute('role', 'status');
+    const snapshots = page.snapshots || [];
+    if (!snapshots.length) list.append(hint('No snapshots yet. Set your controls, give this sound a name, and save it below.'));
+    for (const snapshot of snapshots) {
+      const item = el('div', 'snapshot-item');
+      const matches = M.matching(page, snapshot).length;
+      item.append(el('strong', null, snapshot.name), hint(`${matches} / ${snapshot.values.length} matching controls · CH ${snapshot.ch}`));
+      item.append(row(
+        button('Load', () => { const count = PK.loadSnapshot(snapshot); message.textContent = `Loaded ${count} controls on the phone only. Dots mark unsent values.`; }),
+        button('Send to instrument', () => {
+          message.textContent = PK.sendSnapshot(snapshot) ? `Sent ${matches} matching controls${(page.ch || 1) === snapshot.ch ? ' and modulation' : ''}.` : 'No MIDI output connected. Reconnect before sending.';
+        }, 'primary')
+      ));
+      item.append(confirmButton('Delete snapshot', () => { page.snapshots = snapshots.filter(s => s !== snapshot); save(); openSnapshots(); }));
+      list.append(item);
+    }
+    const name = field('Snapshot name', 'text', '', () => {}, 24); name.input.placeholder = 'e.g. Warm lead';
+    const capture = button('Save current values', () => {
+      const title = name.input.value.trim();
+      if (!title) { message.textContent = 'Give your snapshot a name first.'; name.input.focus(); return; }
+      if ((page.snapshots || []).length >= 8) return;
+      page.snapshots = [...(page.snapshots || []), PK.captureSnapshot(title.slice(0, 24))]; save(); openSnapshots();
+    }, 'primary');
+    capture.disabled = snapshots.length >= 8;
+    show([heading('Snapshots'), message, list, name.wrap, capture,
+      hint('Up to 8 snapshots per page. These store controller values, not plugin presets. Changed mappings are skipped; pitch bend is never recalled.'), finish(openPageSheet)]);
+  }
+  function openSections() {
+    const page = PK.currentPage();
+    const names = page.sections || ['Section 1', 'Section 2', 'Section 3', 'Section 4'];
+    const fields = names.map((name, i) => field(`Controls ${i * 3 + 1}–${i * 3 + 3}`, 'text', name, input => {
+      page.sections = [...names]; names[i] = input.value.trim().slice(0, 18); page.sections[i] = names[i]; refresh();
+    }, 18).wrap);
+    show([heading('Panel sections'), hint('Four groups of three controls. Name them for your instrument: Oscillator, Filter, Envelope, Effects. The two auxiliary controls stay at the side.'), ...fields, finish(openPageSheet)]);
+  }
   function openPageSheet() {
     const page = PK.currentPage();
-    const name = field("Page Name", "text", page.name);
-    name.input.maxLength = 20;
-    name.input.addEventListener("input", () => {
-      page.name = name.input.value.slice(0, 20);
-      save();
-      renderTabs();
+    const name = field('Page name', 'text', page.name, input => { page.name = input.value.trim().slice(0, 20) || 'Synth'; refresh(); }, 20);
+    const ch = numeric('Page MIDI channel', page.ch || 1, 1, 16, n => {
+      PK.selectPage(page.id); // Release pitch on its old channel before routing changes.
+      page.controls.forEach(PK.clearRoute); page.ch = n; refresh();
     });
-
-    const ch = field("MIDI Channel (1–16)", "number", page.ch || 1);
-    bindInt(ch.input, 1, 16, () => page.ch || 1, (n) => {
-      page.ch = n;
-      save();
-      renderDeck();
-    });
-
-    // restore the factory CC mapping for this page
-    const resetWrap = el("div", "learn");
-    resetWrap.style.margin = "4px 0 12px";
-    const reset = button("Reset Knob Mapping");
-    let armed = false;
-    reset.addEventListener("click", () => {
-      if (!armed) {
-        armed = true;
-        reset.textContent = "Tap again to confirm";
-        return;
-      }
-      page.controls = PK.defaultControls();
-      PK.sent.clear();
-      save();
-      renderDeck();
-      close();
-    });
-    resetWrap.append(reset, el("p", "hint", "Restores fourteen unnamed knobs: twelve on CC 20–31 and two on the right on CC 16–17."));
-
-    const only = PK.state.pages.length < 2;
-    const del = button("Delete Page", "danger");
-    del.disabled = only;
-    let delArmed = false;
-    del.addEventListener("click", () => {
+    const view = select('View on this phone', String(PK.performanceMode), [['true', 'Performance · more room for controls'], ['false', 'Studio · full panel headings']], v => PK.setPerformance(v === 'true'));
+    const sensitivity = select('Knob travel', String(page.sensitivity || 150), [['100','Fast · short movement'],['150','Balanced'],['240','Precise · longer movement']], v => { page.sensitivity = +v; save(); });
+    const pickup = select('Soft takeover for knobs', String(page.pickup !== false), [['true','On · catch the known instrument value'],['false','Off · send immediately']], v => { page.pickup = v === 'true'; refresh(); });
+    const reset = confirmButton('Reset knob mapping', () => { page.controls.forEach(PK.clearRoute); page.controls = PK.defaultControls(); refresh(); close(); });
+    const del = confirmButton('Delete page', () => {
       if (PK.state.pages.length < 2) return;
-      if (!delArmed) {
-        delArmed = true;
-        del.textContent = "Tap again to delete";
-        return;
-      }
-      PK.state.pages = PK.state.pages.filter((p) => p !== page);
-      PK.state.active = PK.state.pages[0].id;
-      save();
-      close();
-      renderTabs();
-      renderDeck();
+      const next = PK.state.pages.find(p => p !== page);
+      PK.selectPage(next.id); PK.state.pages = PK.state.pages.filter(p => p !== page); refresh(); close();
     });
-
-    const done = button("Done", "primary");
-    done.addEventListener("click", close);
-    const actions = el("div", "actions");
-    actions.append(del, done);
-
-    const chHint = el("p", "hint", "Pitch, mod and all knobs on this page use this channel. Give each plugin its own page and channel, and set that plugin to listen on it.");
-    chHint.style.margin = "-6px 0 12px";
-    show([heading("Page Settings"), name.wrap, ch.wrap, chHint, resetWrap, actions]);
+    del.disabled = PK.state.pages.length < 2;
+    show([heading('Page menu'), row(name.wrap, ch), view, row(button('Panel sections', openSections), button('Snapshots', openSnapshots)),
+      sensitivity, pickup, hint('Pickup uses the latest MIDI feedback. Without a known value, movement sends normally. Switches, resets, and Send to instrument deliberately apply values immediately. Knobs can override the page channel in their own settings.'),
+      row(reset, del), button('Done', close, 'primary')]);
   }
-
-  Object.assign(PK, { openCtrlSheet, openPageSheet, closeSheet: close });
+  Object.assign(PK, { openGuide, openCtrlSheet, openPageSheet, closeSheet: close });
 })();

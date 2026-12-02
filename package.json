@@ -1,6 +1,6 @@
 {
   "name": "miniknobsv",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "MiniKnobsV for plugin MIDI learn",
   "main": "server.js",
   "engines": {
@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js"
+    "test": "node --test controller.test.js && node test.js",
+    "test:unit": "node --test controller.test.js"
   },
   "keywords": [],
   "author": "",
