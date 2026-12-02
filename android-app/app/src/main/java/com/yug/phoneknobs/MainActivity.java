@@ -9,6 +9,9 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,6 +40,9 @@ import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * MiniKnobsV app: a full-screen, landscape, screen-on WebView that shows the knob page served by
@@ -166,6 +172,9 @@ public class MainActivity extends Activity {
         String saved = prefs.getString(KEY_URL, "");
         if (!saved.isEmpty() && probe(saved)) return saved;
 
+        String advertised = findAdvertisedServer();
+        if (advertised != null && probe(advertised)) return advertised;
+
         int port = DEFAULT_PORT;
         if (!saved.isEmpty()) {
             int p = Uri.parse(saved).getPort();
@@ -193,6 +202,47 @@ public class MainActivity extends Activity {
             ex.shutdownNow();
         }
         return null;
+    }
+
+    private String findAdvertisedServer() {
+        NsdManager nsd = (NsdManager) getSystemService(NSD_SERVICE);
+        WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        if (nsd == null || wifi == null) return null;
+        WifiManager.MulticastLock lock = wifi.createMulticastLock("MiniKnobsV-discovery");
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>();
+        NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+            public void onDiscoveryStarted(String type) { }
+            public void onDiscoveryStopped(String type) { }
+            public void onStartDiscoveryFailed(String type, int code) { done.countDown(); }
+            public void onStopDiscoveryFailed(String type, int code) { }
+            public void onServiceLost(NsdServiceInfo service) { }
+            public void onServiceFound(NsdServiceInfo service) {
+                if (!service.getServiceName().equals("MiniKnobsV")) return;
+                nsd.resolveService(service, new NsdManager.ResolveListener() {
+                    public void onResolveFailed(NsdServiceInfo info, int code) { }
+                    public void onServiceResolved(NsdServiceInfo info) {
+                        InetAddress host = info.getHost();
+                        if (host instanceof Inet4Address) {
+                            result.set("http://" + host.getHostAddress() + ":" + info.getPort() + "/");
+                            done.countDown();
+                        }
+                    }
+                });
+            }
+        };
+        boolean started = false;
+        try {
+            lock.acquire();
+            nsd.discoverServices("_http._tcp.", NsdManager.PROTOCOL_DNS_SD, listener);
+            started = true;
+            done.await(5, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+        } finally {
+            if (started) try { nsd.stopServiceDiscovery(listener); } catch (Exception ignored) { }
+            if (lock.isHeld()) lock.release();
+        }
+        return result.get();
     }
 
     /** Every other address on the /24 networks this phone is on (Wi-Fi, or its own hotspot). */

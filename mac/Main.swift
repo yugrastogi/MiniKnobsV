@@ -16,8 +16,8 @@ final class StudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let detail = NSTextField(wrappingLabelWithString: "Preparing your connection")
     let addressField = NSTextField(labelWithString: "")
     let qr = NSImageView()
-    let ink = NSColor(srgbRed: 0.12, green: 0.14, blue: 0.10, alpha: 1)
-    let dim = NSColor(srgbRed: 0.32, green: 0.36, blue: 0.27, alpha: 1)
+    let ink = NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1)
+    let dim = NSColor(srgbRed: 0.35, green: 0.35, blue: 0.35, alpha: 1)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -28,7 +28,7 @@ final class StudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "MiniKnobsV"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.backgroundColor = NSColor(srgbRed: 0.79, green: 0.79, blue: 0.74, alpha: 1)
+        window.backgroundColor = NSColor(srgbRed: 0.79, green: 0.79, blue: 0.79, alpha: 1)
         window.appearance = NSAppearance(named: .aqua)
         window.delegate = self; window.isReleasedWhenClosed = false; window.center()
         buildUI()
@@ -53,9 +53,9 @@ final class StudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView!.addSubview(logo)
         label("MiniKnobsV",118,424,430,35,29,true)
         label("WIRELESS INSTRUMENT CONTROLLER",120,401,430,18,10)
-        label("Your studio. Within reach.",30,348,630,30,23,true)
+        label("Connect your phone",30,348,630,30,23,true)
         let card = NSView(frame:NSRect(x:28,y:222,width:435,height:110));card.wantsLayer = true
-        card.layer?.backgroundColor = NSColor(srgbRed:0.19,green:0.22,blue:0.16,alpha:1).cgColor;card.layer?.cornerRadius = 5
+        card.layer?.backgroundColor = NSColor(srgbRed:0.19,green:0.19,blue:0.19,alpha:1).cgColor;card.layer?.cornerRadius = 5
         card.layer?.borderColor = ink.cgColor;card.layer?.borderWidth = 2
         window.contentView!.addSubview(card)
         status.frame = NSRect(x:16,y:72,width:403,height:23);status.font = .systemFont(ofSize:14,weight:.medium);status.textColor = .white;card.addSubview(status)
@@ -66,9 +66,9 @@ final class StudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         label("SCAN WITH YOUR PHONE",500,195,185,18,9,true)
         button("Copy address",26,173,130,#selector(copyAddress));button("Open controller",164,173,150,#selector(openController));button("View log",322,173,110,#selector(openLog))
         label("01   OPEN THE PHONE APP",30,133,330,20,10,true)
-        label("Keep both devices on the same Wi-Fi. Android finds this computer automatically; iPhone can scan the code.",30,84,325,47)
+        label("Use the same Wi-Fi.",30,84,325,47)
         label("02   ENABLE MIDI IN YOUR DAW",385,133,300,20,10,true)
-        label("Enable MiniKnobsV as a MIDI input. Match your track and phone channels, then use MIDI Learn.",385,84,295,47)
+        label("Enable MiniKnobsV MIDI input.",385,84,295,47)
         label("Minimize keeps the MIDI bridge running.",30,34,390,20,11)
         button("Minimize",446,23,110,#selector(minimize));button("Quit",570,23,110,#selector(quit))
     }
