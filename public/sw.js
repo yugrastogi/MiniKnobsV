@@ -1,4 +1,4 @@
-const CACHE = 'miniknobsv-v13';
+const CACHE = 'miniknobsv-v15';
 const ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   '/sheets.js',
   '/manifest.json',
   '/icons/icon-192.png',
+  '/icons/logo.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
   '/fonts/montserrat-latin-400-normal.woff2',

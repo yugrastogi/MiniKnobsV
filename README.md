@@ -6,11 +6,11 @@ The phone page sends moves to a small program on your computer, which turns them
 
 ## Controller interface
 
-The phone still has **14 parameter controls plus pitch and mod wheels**. Performance view is on by default to leave more room for playing. Pages and connection status stay visible; **Page menu** contains the setup tools.
+The phone still has **14 parameter controls plus pitch and mod wheels** in a 2–4–4–4 panel. Performance view is on by default to leave more room for playing. Pages and connection status stay visible; **Page menu** contains the setup tools.
 
 - Hold a knob still for 350 ms, then drag for fine adjustment. Shift-drag works on a computer. Double-tap a control to send its saved default.
 - Tap a control name to choose continuous, bipolar (centre detent), stepped (2–16 positions), or on/off behavior. MIDI remains 7-bit CC (0–127). Stepped selectors distribute values evenly; optional position labels are display names, not automatic plugin mappings.
-- Page menu → **Panel sections** names four groups of three main controls. The two auxiliary controls stay on the side.
+- Page menu → **Panel sections** names the Filter (2), ADSR (4), and two four-knob sections. All fourteen controls live on the main panel.
 - Page menu → **Snapshots** saves up to eight sets of values per page. **Load** changes only the phone; **Send to instrument** explicitly sends matching values and modulation. Changed mappings are skipped, and pitch bend is never recalled. These are controller snapshots, not complete plugin presets.
 - Soft takeover waits until a knob crosses the latest known instrument value. Arrows indicate which direction to move. It requires MIDI feedback to know an external value; without one, controls send normally. Switches, double-tap resets, and explicit snapshot sends bypass pickup intentionally.
 - Page menu offers travel sensitivity, a compact Performance view, and per-page pickup settings. A control can follow the page channel or use its own override.
@@ -24,12 +24,12 @@ To preview without MIDI hardware: `node server.js --test-mode`. Use `npm start` 
 
 | Control | MIDI |
 |---|---|
-| Twelve main knobs (unnamed, for MIDI learn) | CC 20-31 |
-| Two knobs on the right (unnamed) | CC 16-17 |
+| First twelve knobs (for MIDI learn) | CC 20-31 |
+| Last two knobs in Section 4 | CC 16-17 |
 | Mod wheel | CC 1 |
 | Pitch wheel | Pitch bend |
 
-Pitch bend and the mod wheel are standard MIDI and work in almost every plugin. Nothing is pre-mapped or named. All fourteen knobs are unmapped: MIDI-learn each one to whatever you like.
+Pitch bend and the mod wheel are standard MIDI and work in almost every plugin. The first six controls are labelled Cutoff, Resonance, Attack, Decay, Sustain, and Release. These are labels, not automatic plugin mappings: MIDI-learn each control to your plugin.
 
 ## Phone app: full screen, no address bar, finds your computer by itself
 
@@ -77,7 +77,7 @@ If you have Android Studio you can instead open the `android-app` folder and pre
 
 **Build locally:** with Node.js installed, run `./make-mac-app.sh`. It creates `dist/MiniKnobsV.app` and `dist/MiniKnobsV-Mac.zip`, without modifying your installed app. Quit the old app before replacing it in Applications.
 
-Open MiniKnobsV to start the bridge. The app is unsigned, so macOS may require you to approve opening it. In your DAW, enable the MiniKnobsV MIDI input. Quit in the app window stops the server and removes its MIDI port.
+Open MiniKnobsV to start the bridge. The app is unsigned, so macOS may require you to approve opening it. In your DAW, enable the MiniKnobsV MIDI input. The native connection window shows live MIDI/phone status, a QR code, Copy address, and Open controller. **Minimize** (or closing the window) keeps the bridge running; reopen it from the Dock. **Quit** stops the server launched by this app. If another bridge was already running, Quit leaves that existing bridge alone.
 
 Your pages and knobs are saved in `~/Library/Application Support/MiniKnobsV/layouts.v2.json`. Keep each knob's CC number and channel the same and the links you made in your DAW or plugin keep working. If you used an earlier version, your old layout was copied to a `layouts.v*-backup.json` file in the same folder.
 
@@ -122,3 +122,9 @@ Anyone on the same network who knows the address can open the page and send MIDI
 ## Development checks
 
 `npm run test:unit` checks control behavior, pickup crossing, snapshots, and layout validation without MIDI or networking. `npm test` also runs the HTTP/WebSocket smoke test in preview mode. GitHub Actions runs these checks before packaging the Mac apps.
+
+## Silver hardware edition (1.3)
+
+The phone uses silver faceplates, black ridged knobs, printed scales and a shared MK maker’s badge. Edit is in the toolbar; the separate auxiliary column is gone. Existing pages migrate to Filter / ADSR / Section 3 / Section 4 without changing CC numbers, channels, IDs, saved values, or snapshot routing. First-six control labels migrate once; you can rename them afterward.
+
+For a keyboard whose notes use a different channel, choose **Page menu → Pitch wheel channel**. Match the receiving instrument’s channel and enable a nonzero bend range in the plugin. The controller now retains gesture ownership with multiple touches, keeps bend active while held, returns to centre on interruption, and retries a pending centre message after reconnecting. Real DAW/keyboard routing still needs to be checked with the instrument.

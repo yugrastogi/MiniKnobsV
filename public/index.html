@@ -30,11 +30,12 @@
 </svg>
 
 <div class="topbar">
-  <div class="brand"><span class="brand-mark" aria-hidden="true">m<span>k</span></span><div>MiniKnobs<span class="brand-v">V</span><small>WIRELESS MIDI CONTROLLER</small></div></div>
+  <div class="brand"><img class="brand-logo" src="icons/logo.png" alt="MiniKnobsV"><div>MiniKnobs<span class="brand-v">V</span><small>WIRELESS MIDI CONTROLLER</small></div></div>
   <div class="top-actions"><span id="status" role="status" aria-live="polite">Connecting…</span><button class="toolbar-btn" id="help" aria-label="Connection and playing guide">? <span>Guide</span></button></div>
 </div>
 <header>
   <nav class="tabs" id="tabs" aria-label="Synth pages"></nav>
+  <button class="toolbar-btn" id="edit" type="button" aria-label="Edit controls" aria-pressed="false"><span>Edit</span></button>
   <button class="toolbar-btn" id="page-settings">Page menu</button>
 </header>
 <div class="deck-heading"><span>PERFORMANCE <span class="muted">/</span> <strong id="page-title">Synth 1</strong></span><span id="channel-label">CHANNEL 01</span></div>
@@ -45,7 +46,7 @@
         <div class="wheel pitch" id="pitch-slot" role="slider" aria-label="Pitch bend" tabindex="0">
           <canvas class="wheel-canvas" id="pitch-surface"></canvas>
         </div>
-        <div class="sil">Pitch</div>
+        <div class="sil">Pitch</div><span class="wheel-channel" id="pitch-channel">CH 1</span>
         <div class="wheel-val" id="pitch-val">0</div>
       </div>
       <div class="wheel-unit">
@@ -59,18 +60,10 @@
   </aside>
 
   <div class="main-plate panel">
-    <div class="section-label">PARAMETERS <span>01 — 12</span></div><main class="knob-grid" id="knob-grid"></main>
+    <div class="section-label">SYNTHESIS <span>01 — 14</span></div><main class="knob-grid" id="knob-grid"></main>
   </div>
 
-  <aside class="switch-plate panel" aria-label="Switches">
-    <div class="section-label">AUXILIARY</div><div class="side-knobs" id="side-knobs" aria-label="Additional knobs"></div>
-    <div class="perf-foot">
-      <div class="foot-row">
-        <button class="pbtn" id="edit" type="button" aria-label="Edit mode" aria-pressed="false"><i class="led"></i><span>Edit</span></button>
-      </div>
-      <span class="sil" id="edit-lbl">Performance mode</span>
-    </div>
-  </aside>
+
 </div>
 
 <footer><span><i class="footer-dot"></i> YOUR SOUND. WITHIN REACH.</span><span>Hold then drag for fine control · Double-tap to reset</span></footer>

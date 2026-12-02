@@ -126,7 +126,7 @@
     }, 'primary');
     show([heading(ctrl.label || 'Edit control'), name.wrap, mapping, kind, ...extra, defaults,
       hint('Changing setup is silent. Double-tapping a control sends its default immediately.'), sweep,
-      hint('Enable MIDI Learn in your plugin first. Closing this sheet stops the sweep.'), button('Done', close)]);
+      hint('Use MIDI Learn to assign these labels to the actual plugin parameters. Closing this sheet stops the sweep.'), button('Done', close)]);
   }
   function openSnapshots() {
     const page = PK.currentPage();
@@ -160,11 +160,12 @@
   }
   function openSections() {
     const page = PK.currentPage();
-    const names = page.sections || ['Section 1', 'Section 2', 'Section 3', 'Section 4'];
-    const fields = names.map((name, i) => field(`Controls ${i * 3 + 1}–${i * 3 + 3}`, 'text', name, input => {
+    const names = page.sections || [...M.SECTION_NAMES];
+    const ranges = ['1–2 · Cutoff / Resonance', '3–6 · ADSR', '7–10', '11–14'];
+    const fields = names.map((name, i) => field(`Controls ${ranges[i]}`, 'text', name, input => {
       page.sections = [...names]; names[i] = input.value.trim().slice(0, 18); page.sections[i] = names[i]; refresh();
     }, 18).wrap);
-    show([heading('Panel sections'), hint('Four groups of three controls. Name them for your instrument: Oscillator, Filter, Envelope, Effects. The two auxiliary controls stay at the side.'), ...fields, finish(openPageSheet)]);
+    show([heading('Panel sections'), hint('Four sections: Filter (2), ADSR (4), and two banks of four. All 14 controls share the main panel.'), ...fields, finish(openPageSheet)]);
   }
   function openPageSheet() {
     const page = PK.currentPage();
@@ -173,6 +174,7 @@
       PK.selectPage(page.id); // Release pitch on its old channel before routing changes.
       page.controls.forEach(PK.clearRoute); page.ch = n; refresh();
     });
+    const pitchChannel = select('Pitch wheel channel', String(page.pitchCh || 0), [['0', 'Follow page channel'], ...Array.from({length:16}, (_,i) => [String(i + 1), `Channel ${i + 1}`])], v => { PK.selectPage(page.id); if (+v) page.pitchCh = +v; else delete page.pitchCh; refresh(); });
     const view = select('View on this phone', String(PK.performanceMode), [['true', 'Performance · more room for controls'], ['false', 'Studio · full panel headings']], v => PK.setPerformance(v === 'true'));
     const sensitivity = select('Knob travel', String(page.sensitivity || 150), [['100','Fast · short movement'],['150','Balanced'],['240','Precise · longer movement']], v => { page.sensitivity = +v; save(); });
     const pickup = select('Soft takeover for knobs', String(page.pickup !== false), [['true','On · catch the known instrument value'],['false','Off · send immediately']], v => { page.pickup = v === 'true'; refresh(); });
@@ -183,7 +185,7 @@
       PK.selectPage(next.id); PK.state.pages = PK.state.pages.filter(p => p !== page); refresh(); close();
     });
     del.disabled = PK.state.pages.length < 2;
-    show([heading('Page menu'), row(name.wrap, ch), view, row(button('Panel sections', openSections), button('Snapshots', openSnapshots)),
+    show([heading('Page menu'), row(name.wrap, ch), pitchChannel, hint('Pitch must reach the same instrument and channel as your keyboard notes. Set a nonzero pitch-bend range in the plugin. DAW track routing still applies.'), view, row(button('Panel sections', openSections), button('Snapshots', openSnapshots)),
       sensitivity, pickup, hint('Pickup uses the latest MIDI feedback. Without a known value, movement sends normally. Switches, resets, and Send to instrument deliberately apply values immediately. Knobs can override the page channel in their own settings.'),
       row(reset, del), button('Done', close, 'primary')]);
   }

@@ -1,4 +1,4 @@
-// MiniKnobsV — 14-knob synth panel (12 main + 2 side knobs)
+// MiniKnobsV — 14-knob synth panel (Filter + ADSR + two banks of four)
 // Pre-mapped standard CCs, pitch/mod wheels, and two-way MIDI sync (DAW/plugin -> phone).
 (() => {
   "use strict";
@@ -34,13 +34,13 @@
       return c;
     };
     const out = [];
-    for (let i = 1; i <= 12; i++) out.push(k("", 19 + i, 0.5, true));
+    for (let i = 1; i <= 12; i++) out.push(k(M.CONTROL_NAMES[i - 1] || "", 19 + i, 0.5, true));
     out.push(k("", 16, 0.5, true), k("", 17, 0.5, true));
     return out;
   }
 
   function createPage(name, ch = 1) {
-    return { id: uid(), name, ch, mod: 0, controls: defaultControls() };
+    return { id: uid(), name, ch, mod: 0, panelVersion: 2, sections: [...M.SECTION_NAMES], controls: defaultControls() };
   }
 
   // each page gets its own MIDI channel, so one page = one plugin
@@ -74,6 +74,7 @@
         }
       }
     }
+    for (const p of s.pages) if (M.upgradePanel(p)) changed = true;
     return changed;
   }
 
@@ -160,6 +161,7 @@
 
   const currentPage = () => state.pages.find((p) => p.id === state.active) || state.pages[0];
   const pageCh = () => currentPage().ch || 1;
+  const pitchCh = () => currentPage().pitchCh || pageCh();
 
   function findControl(id) {
     const page = currentPage();
@@ -200,13 +202,16 @@
   }
 
   function sendPitchBend(ch, value14) {
-    if (!ws || ws.readyState !== 1) return;
+    if (!ws || ws.readyState !== 1) return false;
     const c = clamp(Math.round(value14), 0, 16383);
     txBuf[0] = 0xE0 | ((ch - 1) & 0x0F);
     txBuf[1] = c & 0x7F;
     txBuf[2] = (c >> 7) & 0x7F;
     ws.send(txBuf);
+    return true;
   }
+
+  const pitchSender = M.createPitchSender(sendPitchBend);
 
   // DAW / plugin -> phone. Fires when you change a preset or move a knob in the plugin,
   // as long as the DAW sends those CCs out to the "MiniKnobsV" MIDI port.
@@ -247,10 +252,10 @@
             changed = true;
           }
         }
-      } else if (type === 0xE0 && ch === pageCh() && !isLocal("pitch")) {
+      } else if (type === 0xE0 && ch === pitchCh() && !isLocal("pitch")) {
         const v14 = (d2 << 7) | d1;
         pitch.setVisual(v14 / 16383);
-        pitchLast = v14;
+
       }
     }
     if (changed) scheduleFeedbackSave();
@@ -267,7 +272,8 @@
     }
     ws.onopen = () => setStatus("Linked");
     ws.onclose = () => {
-      liveMidi = false; targets.clear(); sent.clear();
+      liveMidi = false; targets.clear(); sent.clear(); pitchSender.disconnected();
+      pitch.stop(); mod.stop();
       setStatus("Reconnecting…");
       retry = setTimeout(connect, 1000);
     };
@@ -280,6 +286,7 @@
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
       if (!msg || msg.t !== "hello") return;
       liveMidi = !!msg.live;
+      pitchSender.recover();
       if (!msg.live) setStatus("Preview · No MIDI");
       else setStatus(msg.fb ? "Connected · Two-way MIDI" : "Connected · MIDI out");
 
@@ -311,9 +318,9 @@
       const d = -SWEEP + (i * SWEEP * 2) / 10;
       const [x1, y1] = pt(d, 33.5);
       const [x2, y2] = pt(d, 38.5);
-      s += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#F1EFE8" stroke-width="1.5" stroke-linecap="round"/>`;
+      s += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#242522" stroke-width="1.5" stroke-linecap="round"/>`;
       const [nx, ny] = pt(d, 44.6);
-      s += `<text x="${nx.toFixed(1)}" y="${(ny + 2.4).toFixed(1)}" text-anchor="middle" font-size="6.4" font-weight="700" font-style="italic" fill="#F1EFE8" font-family="Montserrat, Helvetica Neue, Arial, sans-serif">${i}</text>`;
+      s += `<text x="${nx.toFixed(1)}" y="${(ny + 2.4).toFixed(1)}" text-anchor="middle" font-size="6.4" font-weight="700" font-style="italic" fill="#242522" font-family="Montserrat, Helvetica Neue, Arial, sans-serif">${i}</text>`;
     }
     return s;
   })();
@@ -413,7 +420,7 @@
   // -------------------------------------------------------------- wheels
   // A wheel is a ribbed cylinder seen through a slot. The ridges and the finger-notch
   // move together as you drag. Pitch springs back to centre, mod stays where you leave it.
-  function makeWheel({ slot, surface, valEl, key, initial, spring, snap, format, send, mark }) {
+  function makeWheel({ slot, surface, valEl, key, initial, spring, snap, format, send, mark, onBegin = () => {}, onRelease = () => {} }) {
     const PAD = 18;
     let norm = initial;
     let ptr = null, startY = 0, startN = 0, raf = 0;
@@ -474,19 +481,21 @@
       slot.setAttribute("aria-valuemax", spring ? "16383" : "127");
       slot.setAttribute("aria-valuenow", String(Math.round(norm * (spring ? 16383 : 127))));
     };
-    const setNorm = (n, doSend) => {
+    const setNorm = (n, doSend, force = false) => {
       norm = clamp(n, 0, 1);
       if (snap && Math.abs(norm - 0.5) < snap) norm = 0.5;
       paint();
-      if (doSend) { touch(key); send(norm); }
+      if (doSend) { touch(key); send(norm, force); }
     };
     const glide = () => {
+      cancelAnimationFrame(raf);
       const from = norm, t0 = performance.now();
       const step = (t) => {
         const p = Math.min(1, (t - t0) / 150);
         const e = 1 - Math.pow(1 - p, 3);
         setNorm(from + (0.5 - from) * e, true);
         raf = p < 1 ? requestAnimationFrame(step) : 0;
+        if (p === 1) onRelease();
       };
       raf = requestAnimationFrame(step);
     };
@@ -494,18 +503,23 @@
     slot.addEventListener("keydown", (e) => {
       const delta = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
       if (!delta && !["Home", "End", " "].includes(e.key)) return;
-      e.preventDefault(); cancelAnimationFrame(raf); raf = 0;
+      e.preventDefault();
+      if (ptr !== null) return;
+      if (!raf) onBegin();
+      cancelAnimationFrame(raf); raf = 0;
       setNorm(e.key === "Home" ? 0 : e.key === "End" ? 1 : e.key === " " ? initial : norm + delta / (e.shiftKey ? 127 : 32), true);
     });
     slot.addEventListener("keyup", (e) => {
-      if (spring && ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft", "Home", "End"].includes(e.key)) glide();
+      if (ptr === null && spring && ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft", "Home", "End"].includes(e.key)) glide();
     });
     slot.addEventListener("pointerdown", (e) => {
-      if (e.button > 0) return;
+      if (e.button > 0 || ptr !== null) return;
       cancelAnimationFrame(raf); raf = 0;
+      onBegin();
       ptr = e.pointerId;
       slot.setPointerCapture(e.pointerId);
       startY = e.clientY; startN = norm;
+      if (spring) send(norm, true);
       slot.parentElement.classList.add("active");
       touch(key);
       e.preventDefault();
@@ -519,20 +533,25 @@
       ptr = null;
       slot.parentElement.classList.remove("active");
       touch(key);
-      if (spring) glide();
+      if (spring && e.type === "pointerup") glide();
+      else { if (spring) setNorm(0.5, true, true); onRelease(); }
     };
     slot.addEventListener("pointerup", end);
     slot.addEventListener("pointercancel", end);
+    slot.addEventListener("lostpointercapture", end);
 
     if ("ResizeObserver" in window) new ResizeObserver(paint).observe(slot);
     paint();
 
+    // Reassert bend while held for keyboards/hosts which reset it on note-on.
+    if (spring) setInterval(() => { if (ptr !== null) { touch(key); send(norm, true); } }, 100);
     return {
       stop() {
         cancelAnimationFrame(raf); raf = 0;
-        if (ptr !== null && slot.hasPointerCapture(ptr)) slot.releasePointerCapture(ptr);
-        ptr = null; slot.parentElement.classList.remove("active");
-        if (spring) setNorm(0.5, true);
+        const previousPtr = ptr; ptr = null;
+        if (previousPtr !== null && slot.hasPointerCapture(previousPtr)) slot.releasePointerCapture(previousPtr); slot.parentElement.classList.remove("active");
+        if (spring) setNorm(0.5, true, true);
+        onRelease();
       },
       setVisual(n) {
         if (ptr !== null || raf) return;
@@ -544,17 +563,13 @@
     };
   }
 
-  let pitchLast = 8192;
+  let pitchRoute = null;
   const pitch = makeWheel({
     slot: $("#pitch-slot"), surface: $("#pitch-surface"), valEl: $("#pitch-val"),
     key: "pitch", initial: 0.5, spring: true, snap: 0.03, mark: true,
-    format: (n) => { const c = Math.round((n - 0.5) * 16383); return c > 0 ? `+${c}` : String(c); },
-    send: (n) => {
-      const v14 = n === 0.5 ? 8192 : Math.round(n * 16383);
-      if (v14 === pitchLast) return;
-      pitchLast = v14;
-      sendPitchBend(pageCh(), v14);
-    },
+    onBegin: () => { pitchRoute = pitchCh(); }, onRelease: () => { pitchRoute = null; },
+    format: n => { const v = (n === 0.5 ? 8192 : Math.round(n * 16383)) - 8192; return v > 0 ? `+${v}` : String(v); },
+    send: (n, force) => pitchSender.send(pitchRoute || pitchCh(), n, force),
   });
 
   let modLast = -1;
@@ -580,24 +595,27 @@
     painters.clear();
     held.clear();
     const grid = $("#knob-grid");
-    const side = $("#side-knobs");
+
     grid.replaceChildren();
-    if (side) side.replaceChildren();
+
 
     const knobs = currentPage().controls.filter((c) => c.type === "knob");
-    const names = currentPage().sections || ["Section 1", "Section 2", "Section 3", "Section 4"];
+    const names = currentPage().sections || M.SECTION_NAMES;
+    let offset = 0;
     for (let i = 0; i < 4; i++) {
-      const group = el("section", "control-group");
+      const group = el("section", `control-group group-${i + 1}`);
       group.setAttribute("aria-label", names[i] || `Section ${i + 1}`);
       group.append(el("div", "group-label", names[i] || `Section ${i + 1}`));
       const row = el("div", "group-controls");
-      knobs.slice(i * 3, i * 3 + 3).forEach(c => row.append(buildKnob(c)));
+      row.style.setProperty("--columns", M.SECTION_SIZES[i]);
+      knobs.slice(offset, offset + M.SECTION_SIZES[i]).forEach(c => row.append(buildKnob(c)));
+      offset += M.SECTION_SIZES[i];
       group.append(row); grid.append(group);
     }
-    if (side) {
-      knobs.slice(12, 14).forEach((ctrl) => side.append(buildKnob(ctrl)));
-    }
 
+
+    $("#pitch-channel").textContent = `CH ${pitchCh()}`;
+    $("#pitch-slot").setAttribute("aria-label", `Pitch bend, channel ${pitchCh()}`);
     pitch.repaint();
     const pm = currentPage().mod || 0;
     mod.setVisual(pm);
@@ -645,10 +663,13 @@
     b.classList.toggle("edit-on", editing);
     b.querySelector("span").textContent = editing ? "Done" : "Edit";
     b.setAttribute("aria-pressed", String(editing));
-    $("#edit-lbl").textContent = editing ? "Editing controls" : "Performance mode";
+
     renderTabs();
     renderDeck();
   });
+
+  window.addEventListener("blur", () => { pitch.stop(); mod.stop(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { pitch.stop(); mod.stop(); } });
 
   $("#page-settings").addEventListener("click", () => window.PK.openPageSheet());
   $("#help").addEventListener("click", () => window.PK.openGuide());

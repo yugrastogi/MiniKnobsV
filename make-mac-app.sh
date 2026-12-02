@@ -10,7 +10,7 @@ trap 'rm -rf "$BUILD_TMP"' EXIT
 APP="$BUILD_TMP/MiniKnobsV.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app" dist
 cp -R server.js package.json package-lock.json public node_modules "$APP/Contents/Resources/app/"
-cp mac/MiniKnobsV "$APP/Contents/MacOS/MiniKnobsV"
+xcrun swiftc -swift-version 5 -module-cache-path "$BUILD_TMP/ModuleCache" -O -framework AppKit -framework CoreImage mac/Main.swift -o "$APP/Contents/MacOS/MiniKnobsV"
 cp "$(node -p 'process.execPath')" "$APP/Contents/MacOS/node"
 chmod +x "$APP/Contents/MacOS/MiniKnobsV" "$APP/Contents/MacOS/node"
 cp mac/Info.plist "$APP/Contents/Info.plist"

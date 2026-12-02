@@ -10,6 +10,16 @@
   const norm = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
   const optional = (v, check) => v === undefined || check(v);
   const channel = n => integer(n, 1, 16);
+  const SECTION_SIZES = [2, 4, 4, 4];
+  const SECTION_NAMES = ['Filter', 'ADSR', 'Section 3', 'Section 4'];
+  const CONTROL_NAMES = ['Cutoff', 'Resonance', 'Attack', 'Decay', 'Sustain', 'Release'];
+  function upgradePanel(page) {
+    if (page.panelVersion === 2) return false;
+    page.sections = [...SECTION_NAMES];
+    page.controls.slice(0, 6).forEach((c, i) => { c.label = CONTROL_NAMES[i]; });
+    page.panelVersion = 2;
+    return true;
+  }
   const kinds = ['continuous', 'bipolar', 'stepped', 'toggle'];
   function quantize(c, n) {
     n = clamp(n);
@@ -45,7 +55,7 @@
   function validLayouts(d) {
     return !!(d && d.v === 3 && str(d.active, 64) && Array.isArray(d.pages) && d.pages.length >= 1 && d.pages.length <= 16 &&
       d.pages.some(p => p && p.id === d.active) && new Set(d.pages.map(p => p && p.id)).size === d.pages.length &&
-      d.pages.every(p => p && str(p.id, 64) && str(p.name, 40) && optional(p.ch, channel) && optional(p.mod, norm) &&
+      d.pages.every(p => p && str(p.id, 64) && str(p.name, 40) && optional(p.ch, channel) && optional(p.mod, norm) && optional(p.pitchCh, channel) && optional(p.panelVersion, v => v === 2) &&
         optional(p.pickup, x => typeof x === 'boolean') && optional(p.sensitivity, n => [100, 150, 240].includes(n)) &&
         optional(p.sections, a => Array.isArray(a) && a.length === 4 && a.every(s => str(s, 18))) &&
         optional(p.snapshots, a => Array.isArray(a) && a.length <= 8 && a.every(snapshot)) &&
@@ -62,5 +72,21 @@
       return c ? [{ control: c, n: quantize(c, v.n) }] : [];
     });
   }
-  return { quantize, display, crosses, validLayouts, capture, matching };
+  // Cache successful outgoing writes only; incoming feedback must not suppress a bend.
+  function createPitchSender(write) {
+    const sent = new Map(), pending = new Set();
+    return {
+      send(ch, n, force = false) {
+        const value = n === 0.5 ? 8192 : Math.round(clamp(n) * 16383);
+        if (value === 8192) pending.add(ch);
+        if (!force && sent.get(ch) === value && !pending.has(ch)) return true;
+        if (!write(ch, value)) return false;
+        sent.set(ch, value); if (value === 8192) pending.delete(ch);
+        return true;
+      },
+      disconnected() { for (const [ch, value] of sent) if (value !== 8192) pending.add(ch); sent.clear(); },
+      recover() { for (const ch of [...pending]) this.send(ch, 0.5, true); }
+    };
+  }
+  return { SECTION_SIZES, SECTION_NAMES, CONTROL_NAMES, upgradePanel, createPitchSender, quantize, display, crosses, validLayouts, capture, matching };
 });

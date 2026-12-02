@@ -191,7 +191,7 @@ function handleHttp(req, res) {
   // The phone app scans the Wi-Fi for this to find the computer.
   if (urlPath === '/__miniknobsv') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ app: 'MiniKnobsV', v: 1 }) + '\n');
+    res.end(JSON.stringify({ app: 'MiniKnobsV', v: 1, live: midi.live, feedback: !!midi.feedback, clients: wssRef ? [...wssRef.clients].filter(c => c.readyState === 1).length : 0 }) + '\n');
     return;
   }
 

@@ -55,3 +55,28 @@ test('eight snapshots fit the save message at full sixteen-page capacity', () =>
   assert.ok(Buffer.byteLength(JSON.stringify({t:'save',layouts:d})) < 256*1024);
   d.pages[0].snapshots.push(M.capture(d.pages[0],'extra','extra')); assert.equal(M.validLayouts(d),false);
 });
+
+test('2–4–4–4 panel migration preserves MIDI routes, values, IDs and snapshots', () => {
+  const p = page(); p.controls = Array.from({length:14}, (_,i) => ({...knob,id:'k'+i,cc:20+i,n:i/14}));
+  p.snapshots = [M.capture(p,'old','Before')];
+  const before = p.controls.map(({id,cc,n})=>({id,cc,n}));
+  assert.equal(M.upgradePanel(p),true);
+  assert.deepEqual(M.SECTION_SIZES,[2,4,4,4]);assert.equal(M.SECTION_SIZES.reduce((a,b)=>a+b),14);
+  assert.deepEqual(p.controls.slice(0,6).map(c=>c.label),['Cutoff','Resonance','Attack','Decay','Sustain','Release']);
+  assert.deepEqual(p.controls.map(({id,cc,n})=>({id,cc,n})),before);
+  assert.equal(M.matching(p,p.snapshots[0]).length,14);assert.ok(M.validLayouts(layout(p)));
+  p.controls[0].label='Custom';assert.equal(M.upgradePanel(p),false);assert.equal(p.controls[0].label,'Custom');
+});
+test('pitch retries after failed writes and recovers centre on the original channel', () => {
+  const writes=[];let online=false;
+  const sender=M.createPitchSender((ch,value)=>{if(!online)return false;writes.push([ch,value]);return true;});
+  assert.equal(sender.send(2,1),false);online=true;assert.equal(sender.send(2,1),true);
+  assert.deepEqual(writes,[[2,16383]]);sender.send(2,1);assert.equal(writes.length,1);
+  sender.send(2,1,true);assert.equal(writes.length,2); // held-wheel keepalive
+  sender.disconnected();online=false;sender.send(2,.5,true);online=true;sender.recover();
+  assert.deepEqual(writes.at(-1),[2,8192]);sender.send(3,0);assert.deepEqual(writes.at(-1),[3,0]);
+});
+test('pitch channel overrides validate independently of page channels', () => {
+  const p=page();p.pitchCh=1;assert.ok(M.validLayouts(layout(p)));
+  p.pitchCh=17;assert.equal(M.validLayouts(layout(p)),false);
+});
