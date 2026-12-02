@@ -2,6 +2,8 @@ package com.yug.phoneknobs;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import org.json.JSONObject;
 import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -46,8 +48,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * MiniKnobsV app: a full-screen, landscape, screen-on WebView that shows the knob page served by
- * the program on your computer. It finds the computer by itself by scanning the Wi-Fi for the
- * program, remembers it, and searches again if the computer disappears or changes address.
+ * the program on your computer. Search and connection are initiated by the user.
  */
 public class MainActivity extends Activity {
 
@@ -68,7 +69,7 @@ public class MainActivity extends Activity {
     private volatile boolean searching = false;
     private volatile boolean resumed = false;
     private volatile boolean destroyed = false;
-    private int misses = 0;
+    private String incomingAddress = "";
     private long lastBack = 0;
 
     @Override
@@ -109,12 +110,29 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame() && !onConnectScreen) {
-                    discover();   // the computer moved or went away: look for it again
+                    showConnect("notfound");
                 }
             }
         });
 
-        discover();
+        acceptIntent(getIntent());
+        showConnect(null);
+    }
+
+    private void acceptIntent(Intent intent) {
+        Uri data = intent == null ? null : intent.getData();
+        if (data != null && "miniknobsv".equals(data.getScheme()) && "connect".equals(data.getHost())) {
+            String address = normalize(data.getQueryParameter("address"));
+            if (address != null) incomingAddress = address;
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        acceptIntent(intent);
+        showConnect(null);
     }
 
     private void showConnect(String state) {
@@ -141,29 +159,16 @@ public class MainActivity extends Activity {
     }
 
     private void discover() {
-        if (searching) return;
+        if (searching || !onConnectScreen) return;
         searching = true;
         bindToWifi();
-        showConnect("searching");
         new Thread(() -> {
             final String found = findServer();
-            searching = false;
-            if (destroyed) return;
-            if (found == null) {
-                ui.post(() -> {
-                    if (onConnectScreen && !destroyed) {
-                        showConnect("notfound");
-                        ui.postDelayed(() -> { if (resumed && onConnectScreen && !searching) discover(); }, 5000);
-                    }
-                });
-                return;
-            }
-            prefs.edit().putString(KEY_URL, found).apply();
             ui.post(() -> {
-                if (!onConnectScreen || destroyed) return;   // the user connected by hand meanwhile
-                misses = 0;
-                onConnectScreen = false;
-                web.loadUrl(found);
+                searching = false;
+                if (destroyed || !onConnectScreen) return;
+                String value = found == null ? "null" : JSONObject.quote(found);
+                web.evaluateJavascript("window.searchFinished(" + value + ")", null);
             });
         }).start();
     }
@@ -296,29 +301,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** While the knobs are showing, check every 3 s that the computer is still there; after 3 misses, search again. */
-    private final Runnable monitor = new Runnable() {
-        @Override
-        public void run() {
-            if (!resumed || destroyed) return;
-            final String url = prefs.getString(KEY_URL, "");
-            if (!onConnectScreen && !searching && !url.isEmpty()) {
-                new Thread(() -> {
-                    final boolean ok = probe(url);
-                    ui.post(() -> {
-                        if (ok) {
-                            misses = 0;
-                        } else if (++misses >= 3 && !onConnectScreen && !searching) {
-                            misses = 0;
-                            discover();
-                        }
-                    });
-                }).start();
-            }
-            ui.postDelayed(this, 3000);
-        }
-    };
-
     /** "192.168.1.20" -> "http://192.168.1.20:3000/". Returns null if it isn't an address. */
     private static String normalize(String raw) {
         if (raw == null) return null;
@@ -338,7 +320,7 @@ public class MainActivity extends Activity {
     public class Bridge {
         @JavascriptInterface
         public String saved() {
-            return onConnectScreen ? prefs.getString(KEY_URL, "") : "";
+            return onConnectScreen ? (!incomingAddress.isEmpty() ? incomingAddress : prefs.getString(KEY_URL, "")) : "";
         }
 
         @JavascriptInterface
@@ -399,15 +381,11 @@ public class MainActivity extends Activity {
         web.onResume();
         resumed = true;
         bindToWifi();
-        ui.removeCallbacks(monitor);
-        ui.postDelayed(monitor, 3000);
-        if (onConnectScreen && !searching) discover();   // coming back to the app: look again
     }
 
     @Override
     protected void onPause() {
         resumed = false;
-        ui.removeCallbacks(monitor);
         web.onPause();
         super.onPause();
     }
