@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         bindToWifi();
 
         web = new WebView(this);
-        web.setBackgroundColor(0xFF242424);
+        web.setBackgroundColor(0xFFC9C9BF);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setLongClickable(false);
         web.setHapticFeedbackEnabled(false);
